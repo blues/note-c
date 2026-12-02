@@ -123,6 +123,30 @@ preprocessor defined integers found in `note.h`:
 The version may also be logged via the preprocessor defined string literal,
 `NOTE_C_VERSION`.
 
+## Using with AI coding agents
+
+[AGENTS.md](AGENTS.md) tells AI coding agents how to use this library: setup,
+the common requests, and mistakes to avoid. Agents don't read a dependency's
+instruction files on their own, so add this line to your project's `AGENTS.md`:
+
+    Before writing code that uses Notecard, follow @<path>/AGENTS.md
+
+`<path>` is where note-c sits in your project, for example `lib/note-c` if you
+added it as a git submodule or copied it there. If you use note-c through the
+Arduino, ESP-IDF or Zephyr library, point to that library's `AGENTS.md`
+instead.
+
+Put a backslash before each space in the path: an unescaped space ends the
+path, and Claude Code skips a path it can't find without saying so.
+
+Claude Code loads the file when the session starts. Codex, Cursor and GitHub
+Copilot see the line as an instruction to read the file. If your project also
+has a `CLAUDE.md`, Claude Code reads it instead of `AGENTS.md`, so make sure it
+contains the line `@AGENTS.md`.
+
+For Notecard API docs and request validation, also connect the
+[Blues Expert MCP](https://dev.blues.io/tools-and-sdks/generative-ai-tools/blues-expert-mcp/).
+
 ## Contributing
 
 We love issues, fixes, and pull requests from everyone. By participating in this
