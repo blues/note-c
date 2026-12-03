@@ -9,6 +9,7 @@
   ],
   "excludeFolders": [
     "docs/architecture",
+    "docs/agents",
     "source-research",
     "test",
     ".github"

@@ -7,7 +7,7 @@ alwaysApply: true
 
 Before non-trivial code changes, read the repository architecture context:
 
-- `AGENTS.md`
+- `docs/agents/contributing.md`
 - `ARCHITECTURE.md`
 - `docs/architecture/architecture.html` when a visual graph or traversal overview helps
 - Relevant files under `docs/architecture/`
