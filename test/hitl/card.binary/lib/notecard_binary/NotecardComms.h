@@ -36,17 +36,12 @@ HardwareSerial stlinkSerial(PIN_VCP_RX, PIN_VCP_TX);
 #define dbgSerial Serial
 #endif
 
-// In STM32 Arduino core 3.x, HardwareSerial is an abstract base class and Uart
-// is the concrete UART class. Core 2.x has no Uart class.
-#if STM32_CORE_VERSION_MAJOR >= 3
-typedef Uart UartSerial;
-#else
-typedef HardwareSerial UartSerial;
-#endif
-
-// Don't name this Serial2 or Serial3. Core 3.x declares those itself, and a
-// second declaration with a different type won't compile.
-extern UartSerial notecardSerial;
+// The Notecard main UART is wired to the Feather A5 (RX) and A4 (TX) pins. On
+// the Cygnet (STM32L433) no hardware UART can use those pins, so the tests use
+// SoftwareSerial. note-arduino's NoteDefines.h turns on its SoftwareSerial
+// support for STM32.
+#include <SoftwareSerial.h>
+extern SoftwareSerial notecardSerial;
 
 bool initialize_notecard_interface(NotecardInterface iface);
 size_t readDataUntilTimeout(Stream& serial, size_t timeout, uint8_t* buf, size_t bufLen, size_t dataLen, size_t& duration);

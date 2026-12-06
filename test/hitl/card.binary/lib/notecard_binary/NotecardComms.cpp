@@ -150,6 +150,6 @@ size_t readDataUntilTimeout(Stream& serial, size_t timeout, uint8_t* buf, size_t
 }
 
 
-UartSerial notecardSerial(A5,A4); // A5 is RX, A4 is TX
+SoftwareSerial notecardSerial(A5,A4); // A5 is RX, A4 is TX
 
 

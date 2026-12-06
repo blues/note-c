@@ -36,7 +36,7 @@ The md5 server and localtunnel are long running servers so you'll need a few she
 On pressing F5, a successful build looks like
 
 ```
-Processing debug (platform: ststm32; board: bw_swan_r5; framework: arduino)
+Processing debug (platform: ststm32; board: blues_cygnet; framework: arduino)
 ---------------------------------------------------------------------------------------------
 Building...
  *  Terminal will be reused by tasks, press any key to close it.

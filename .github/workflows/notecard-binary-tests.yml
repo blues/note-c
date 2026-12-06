@@ -101,7 +101,7 @@ jobs:
           echo "MD5SRV_TOKEN=$MD5SRV_TOKEN" >> $GITHUB_ENV
 
       # gdb-multiarch: We used gdb to remotely flash the test firmware onto the
-      # Swan attached to the Notestation. Apparently "regular" gdb (i.e.
+      # Cygnet attached to the Notestation. Apparently "regular" gdb (i.e.
       # installed via apt install gdb) can't cope with the fact that the target
       # is ARM.
       # ngrok: Used to get a public IP for the MD5 server.
@@ -207,8 +207,8 @@ jobs:
       # reliable device-liveness signal, which is what after_upload.py checks
       # with os.path.exists() before running the tests. The old v2.2.0 Python
       # client built the tunnel with `socat PTY,link=host_mcu_usb TCP:...`,
-      # which created the symlink as soon as socat started -- before the Swan's
-      # USB was up -- so it flickered while the Swan re-enumerated after
+      # which created the symlink as soon as socat started -- before the host
+      # MCU's USB was up -- so it flickered while the host MCU re-enumerated after
       # flashing: after_upload.py caught a blink and let the run proceed, then
       # socat removed the symlink before PlatformIO opened the port, giving
       # "could not open port .../host_mcu_usb" and 0 tests. See
@@ -264,7 +264,7 @@ jobs:
           fi
 
           # Set these environment variables, which are read in platformio.ini in
-          # order to flash the Swan with the test firmware.
+          # order to flash the Cygnet with the test firmware.
           RES_FILE="$RESERVATION_DIR/reservation.json"
           export MCU_GDB_SERVER_IP="$(jq -r '.hostname' $RES_FILE)"
           export MCU_GDB_SERVER_PORT="$(jq -r '.debug_servers[] | select(.target == "host_mcu") | .gdb_port' $RES_FILE)"
@@ -299,10 +299,10 @@ jobs:
 
           # Run the tests. It's important that we provided --no-reset here. If
           # we don't, PlatformIO tries to fiddle with DTR and RTS, and that
-          # causes an exception because the serial port for the Swan isn't a
+          # causes an exception because the serial port for the Cygnet isn't a
           # local serial port. It's a virtual serial device hooked up to the
           # Notestation over TCP, and from there it's connected to the actual
-          # Swan USB port. Trying to do DTR/RTS on the port causes an ioctl
+          # Cygnet USB port. Trying to do DTR/RTS on the port causes an ioctl
           # error, because PlatformIO is expecting a genuine serial device that
           # plays nicely with the ioctl stuff it wants to use.
           platformio test -v -e debug \

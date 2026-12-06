@@ -1,4 +1,4 @@
-# After PlatformIO's upload step (i.e. flashing the firmware onto the Swan), it
+# After PlatformIO's upload step (i.e. flashing the firmware onto the Cygnet), it
 # runs the after_upload method registered in this file.
 
 import os
@@ -9,7 +9,7 @@ Import("env")
 
 
 # There's an issue with PlatformIO where, after uploading, it expects to see the
-# test port (i.e. the Swan's USB, which outputs test logging) too quickly. After
+# test port (i.e. the Cygnet's USB, which outputs test logging) too quickly. After
 # upload, it may take a moment for the device to appear, and so we don't want to
 # proceed past the upload phase until it's appeared.
 def _wait_for_test_port(env):
@@ -27,12 +27,12 @@ def _wait_for_test_port(env):
 
 
 # The test firmware (test/test_main.cpp) does not run the tests until it receives
-# "start\n" on the Swan's USB. It only starts listening once it has booted far
+# "start\n" on the Cygnet's USB. It only starts listening once it has booted far
 # enough to reach its read loop, at which point it prints:
 #
 #     Waiting to receive "start"...
 #
-# The freshly-reset Swan and the test port can become ready at nearly the same
+# The freshly-reset Cygnet and the test port can become ready at nearly the same
 # instant, so sending "start" the moment the port appears races the firmware's
 # boot: the byte can be dropped before the read loop is running, leaving the
 # firmware waiting forever with no output (a silent hang of the test step).
@@ -79,7 +79,7 @@ def _start_tests(port):
             )
 
         # 2) Send "start" as a short burst rather than once. The very first send
-        #    can be dropped while the just-reset Swan's USB re-enumeration
+        #    can be dropped while the just-reset host MCU's USB re-enumeration
         #    settles (a ~2s window observed on hardware); a repeat a couple
         #    seconds later lands. Extra "start"s after the firmware has begun
         #    are harmless -- it has already left its read loop. Kept short (a few
