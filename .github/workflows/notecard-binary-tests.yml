@@ -214,9 +214,9 @@ jobs:
       # "could not open port .../host_mcu_usb" and 0 tests. See
       # blues/notestation f6fc011 (first released in notestation-v3.2.1).
       - name: Install notestation-client
-        uses: blues/notestation-actions/install_notestation_client@v1.0.3
+        uses: blues/notestation-actions/install_notestation_client@v1.1.1
         with:
-          version: notestation-v3.9.1
+          version: notestation-v3.10.1
           token: ${{ secrets.NOTESTATION_RELEASE_DOWNLOAD_TOKEN }}
 
       - name: Build and upload test firmware and run tests
