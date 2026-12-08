@@ -15,8 +15,8 @@ int runUnityTests(void)
 }
 
 // This function blocks until it receives the string "start\n" or "start\r\n" on
-// Serial (Swan USB). This prevents the tests from running unprompted, like if
-// the Swan gets reset or power is lost and restored.
+// Serial (Cygnet USB). This prevents the tests from running unprompted, like if
+// the Cygnet gets reset or power is lost and restored.
 void waitForStartCommand()
 {
     String input;
@@ -47,7 +47,7 @@ void setup()
     waitForStartCommand();
 
     // After receiving start, delay for 5 seconds. In after_upload.py, we send
-    // start\n to the Swan after flashing the firmware. It takes time for
+    // start\n to the Cygnet after flashing the firmware. It takes time for
     // PlatformIO to move from the "upload" step to the "test" step, where it
     // begins capturing test output. So, this delay is to ensure we don't miss
     // capturing any test output.

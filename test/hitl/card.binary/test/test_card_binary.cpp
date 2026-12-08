@@ -41,9 +41,24 @@ void testsuite_card_binary_tearDown(void)
 {
 }
 
+// Selects the interface and checks that note-c uses it. The log line shows in
+// CI which interface each test used.
 void assert_initialize_notecard(NotecardInterface iface)
 {
     TEST_ASSERT_TRUE_MESSAGE(initialize_notecard_interface(iface), "Unable to initialize Notecard I/O.");
+    dbgSerial.print("Notecard interface: ");
+    dbgSerial.println(notecard_interface_description(iface));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(note_c_interface(iface), NoteGetActiveInterface(), "note-c does not use the selected Notecard interface.");
+}
+
+// Call after the first request on a serial interface. Checks that the reply
+// came on the selected serial port.
+void assert_reply_on_serial_port()
+{
+    const uint32_t received = notecard_serial_bytes_received();
+    dbgSerial.print("Bytes received on the serial port: ");
+    dbgSerial.println(received);
+    TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, received, "No reply from the Notecard on the selected serial port.");
 }
 
 // todo - don't guess at the buffer size use the Note
@@ -71,7 +86,7 @@ struct BinaryTestArgs {
      * @brief The chunk sizes to use for retrieving the binary via card.binary.get.
      * Default is to use maxCardBinary.
      */
-    const int* _validateChunkSizes;
+    const int32_t* _validateChunkSizes;
     size_t _validateChunkSizesCount;
 
     enum Handler {
@@ -102,7 +117,7 @@ struct BinaryTestArgs {
         return *this;
     }
 
-    template<const size_t N> BinaryTestArgs& validateChunkSizes(const int (&sizes)[N])
+    template<const size_t N> BinaryTestArgs& validateChunkSizes(const int32_t (&sizes)[N])
     {
         _validateChunkSizesCount = N;
         _validateChunkSizes = sizes;
@@ -124,6 +139,9 @@ void binaryTransferTest(const char* name, BinaryGenerator& generator, NotecardIn
     // ensure notecard is in the correct mode for binary file transfer.
     // Todo this is only required when using web.* to retrieve/upload the uploaded binary.
     TEST_ASSERT_TRUE_MESSAGE(cardBinary.notecardConnectionMode(), "Unable to set Notecard connection mode");
+    if (iface != NOTECARD_IF_I2C) {
+        assert_reply_on_serial_port();
+    }
 
     AssertNoteBinaryReset();
 
@@ -149,6 +167,8 @@ void binaryTransferTest(const char* name, BinaryGenerator& generator, NotecardIn
         .bufferLength = sizeof(transfer_buffer),
         .maxBinarySize = maxCardBinary,
         .validate = true,
+        .validateChunkSizes = testArgs._validateChunkSizes,
+        .validateChunkSizesCount = testArgs._validateChunkSizesCount,
         .transfer_cb = NotecardBinary::accept_transfer_callback
     };
 
@@ -193,7 +213,10 @@ const BinaryTestArgs validate;
 
 // negative sizes validate based on the size of the card.binary minus the absolute value. So 0 means
 // validate using a buffer exactly large enough to hold the entire transferred binary.
-const int validate_chunk_sizes[9] = { 255, 256, 1234, 4095, 4096, -3, -2, -1 /* binary size -1 */, 0 /* binary size */};
+// validateBinaryReceived() allocates that buffer from the heap, so an image
+// validated with these sizes must fit in the host MCU heap (about 54 KB on the
+// Cygnet).
+const int32_t validate_chunk_sizes[9] = { 255, 256, 1234, 4095, 4096, -3, -2, -1 /* binary size -1 */, 0 /* binary size */};
 const BinaryTestArgs validate_in_chunks = BinaryTestArgs().validateChunkSizes(validate_chunk_sizes);
 
 
@@ -363,15 +386,12 @@ void test_get_max_binary_length()
 }
 
 /**
- * @brief Tests the maximum binary transfer size over a given Notecard interface.
+ * @brief Transfers a repeating pattern of the given length over a given Notecard interface.
  * Requires `test_get_max_binary_length()` to have been called first.
  * @param nif The notecard interface to use for the test.
  */
-void base_test_max_length(NotecardInterface nif, const BinaryTestArgs& testArgs)
+void base_test_pattern(const char* name, NotecardInterface nif, size_t length, const BinaryTestArgs& testArgs)
 {
-    if (max_binary_length==0) {
-        TEST_FAIL_MESSAGE("could not get max binary length");
-    }
     uint8_t buf[257];  // 256+1 so that the pattern "steps upwards"
     for (uint16_t i=0; i<sizeof(buf); i++) {
         buf[i] = uint8_t(i);
@@ -381,13 +401,29 @@ void base_test_max_length(NotecardInterface nif, const BinaryTestArgs& testArgs)
     buf[132] = '\r';
     buf[256] = 0x7;
     BufferBinaryGenerator pattern(buf, sizeof(buf));
-    RepeatedBinaryGenerator image(pattern, max_binary_length);
-    binaryTransferTest("maxlength", image, nif, 0, testArgs);
+    RepeatedBinaryGenerator image(pattern, length);
+    binaryTransferTest(name, image, nif, 0, testArgs);
 }
 
-TEST(test_max_length_serial)
+/**
+ * @brief Tests the maximum binary transfer size over a given Notecard interface.
+ * Requires `test_get_max_binary_length()` to have been called first.
+ * @param nif The notecard interface to use for the test.
+ */
+void base_test_max_length(NotecardInterface nif, const BinaryTestArgs& testArgs)
 {
-    base_test_max_length(NOTECARD_IF_SERIAL, validate);
+    if (max_binary_length==0) {
+        TEST_FAIL_MESSAGE("could not get max binary length");
+    }
+    base_test_pattern("maxlength", nif, max_binary_length, testArgs);
+}
+
+// A max-length binary takes about 9 minutes over the main UART at 9600 baud.
+// The I2C and AUX serial tests cover the max length. This test sends 32 KB,
+// which validation reads back in one card.binary.get.
+TEST(test_32k_serial)
+{
+    base_test_pattern("32k", NOTECARD_IF_SERIAL, 32*1024, validate);
 }
 
 TEST(test_max_length_i2c)
@@ -413,9 +449,10 @@ TEST(test_max_length_aux_serial)
     RUN_AUX_SERIAL_BAUDRATE(imagename, image, 160*1024, 160k, baudrate, __VA_ARGS__);
 
 // These tests are intended to be fast-executing, and test the essential functionality.
-#define RUN_SMOKE_TESTS(interface, interfacename) \
+// size and sizename give the image size of the validate_in_chunks test.
+#define RUN_SMOKE_TESTS(interface, interfacename, size, sizename) \
     { /* validate the received data using a variety of chunk sizes. */ \
-        RUN_SIZE(Random_2345, BuildRandom, interface, interfacename, 50*1026, 50k, validate_in_chunks, 2345); \
+        RUN_SIZE(Random_2345, BuildRandom, interface, interfacename, size, sizename, validate_in_chunks, 2345); \
     } \
     {  /* maximum card.binary size is 1k, transferring 5k total, with chunked web.post on each binary buffer */ \
         BinaryTestArgs max10k_webpost = BinaryTestArgs().maxCardBinary(1*1023).handler(BinaryTestArgs::WEB_POST_UNCHUNKED); \
@@ -459,10 +496,14 @@ void testsuite_card_binary()
     //     RUN_SIZE(Random_1234, BuildRandom, NOTECARD_IF_I2C, i2c, 5*1026, 5k, max1k_note_add, 1234);
     // }
 
-    RUN_SMOKE_TESTS(NOTECARD_IF_I2C, i2c);
+    // validate_in_chunks reads the binary back once per chunk size, so these
+    // tests move about 10 times the image size. 25 KB keeps the whole-binary
+    // buffer in the Cygnet heap. The main UART uses 5 KB, which still spans
+    // two 4 KB transport chunks, so its test takes about a minute at 9600 baud.
+    RUN_SMOKE_TESTS(NOTECARD_IF_I2C, i2c, 25*1026, 25k);
     set_aux_serial_baudrate();
-    RUN_SMOKE_TESTS(NOTECARD_IF_AUX_SERIAL, auxserial);
-    RUN_SMOKE_TESTS(NOTECARD_IF_SERIAL, serial);
+    RUN_SMOKE_TESTS(NOTECARD_IF_AUX_SERIAL, auxserial, 25*1026, 25k);
+    RUN_SMOKE_TESTS(NOTECARD_IF_SERIAL, serial, 5*1026, 5k);
 
 //    RUN_AUX_SERIAL_ALL_BAUDRATES(all_sevens, AllSevens, TINY_SIZE, TINY_SIZE_NAME);
 //    RUN_AUX_SERIAL_ALL_BAUDRATES(all_sevens, AllSevens, 4*1024, 4k);
@@ -479,7 +520,7 @@ void testsuite_card_binary()
 
     RUN_FILTER(test_max_length_i2c);
     RUN_FILTER(test_max_length_aux_serial);
-    RUN_FILTER(test_max_length_serial);
+    RUN_FILTER(test_32k_serial);
 }
 
 

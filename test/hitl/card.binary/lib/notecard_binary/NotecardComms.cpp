@@ -1,11 +1,19 @@
 
 #include "NotecardComms.h"
 #include <Arduino.h>
+#include "utils.h"  // for XSTR
 
 size_t aux_serial_baudrate = NOTECARD_IF_AUX_SERIAL_BAUDRATE;
 
 #ifndef FEATHER_AUX_EN_PIN
 #define FEATHER_AUX_EN_PIN D5
+#endif
+
+// While note-c waits for a reply, it sleeps 10 ms between polls of the port.
+// At 115200 baud, up to about 115 bytes arrive in that time, and Serial1 drops
+// the bytes that do not fit in its receive buffer. platformio.ini sets this.
+#if SERIAL_RX_BUFFER_SIZE < 256
+#error "SERIAL_RX_BUFFER_SIZE must be at least 256 for AUX serial at 115200 baud."
 #endif
 
 bool set_aux_serial_baudrate(size_t baudrate, NotecardInterface nif)
@@ -21,6 +29,8 @@ bool set_aux_serial_baudrate(size_t baudrate, NotecardInterface nif)
     J* req = NoteNewRequest("card.aux.serial");
     JAddStringToObject(req, "mode", "req");
     JAddNumberToObject(req, "rate", baudrate);
+    // The Notecard sends at most "max" bytes, then waits "ms" before it sends
+    // more, so one burst fits in the Serial1 receive buffer.
     JAddNumberToObject(req, "max", SERIAL_RX_BUFFER_SIZE-1);
     JAddNumberToObject(req, "ms", 1);
     J* rsp = NoteRequestResponseWithRetry(req, 10);
@@ -49,55 +59,120 @@ bool set_aux_serial_baudrate(size_t baudrate, NotecardInterface nif)
     return success;
 }
 
+static uint32_t serial_bytes_received;
+
+// note-arduino's serial driver for one port. It also counts the bytes that
+// the Notecard sends, so a test can check that the replies came on that port.
+template <typename T>
+class CountingNoteSerial final : public NoteSerial
+{
+public:
+    CountingNoteSerial(T& port, size_t baudRate) : _driver(port, baudRate) {}
+
+    size_t available(void) override
+    {
+        return _driver.available();
+    }
+
+    char receive(void) override
+    {
+        serial_bytes_received++;
+        return _driver.receive();
+    }
+
+    bool reset(void) override
+    {
+        return _driver.reset();
+    }
+
+    size_t transmit(uint8_t* buffer, size_t size, bool flush) override
+    {
+        return _driver.transmit(buffer, size, flush);
+    }
+
+private:
+    NoteSerial_Arduino<T> _driver;
+};
+
+// note-arduino builds NoteSerial_Arduino only for these two port types.
+static NoteSerial* make_counting_serial(HardwareSerial& port, size_t baudRate)
+{
+    return new CountingNoteSerial<HardwareSerial>(port, baudRate);
+}
+
+static NoteSerial* make_counting_serial(SoftwareSerial& port, size_t baudRate)
+{
+    return new CountingNoteSerial<SoftwareSerial>(port, baudRate);
+}
+
+// The driver of the selected serial port, or nullptr when I2C is selected.
+static NoteSerial* serial_driver;
+
 bool initialize_notecard_interface(NotecardInterface iface)
 {
-    // Initialize the hardware I/O channel to the Notecard
+    // notecard.begin() alone does not switch interfaces. note-arduino keeps
+    // the first serial port that it gets, and note-c changes the active
+    // interface only when none is set. So end the current interface, begin
+    // the new one, and select it in note-c. The driver destructor ends its
+    // port, so SoftwareSerial runs only while the main UART is selected.
+    notecard.end();
+    delete serial_driver;
+    serial_driver = nullptr;
+    serial_bytes_received = 0;
+
     switch (iface) {
-    default:
-        dbgSerial.println("Unknown Notecard interface given.");
-        return false;
-
-    case NOTECARD_IF_AUX_SERIAL:
-        // workaround a bug in note-arduino that doesn't call Serial.begin() when the serial port
-        // is changed.
-        NOTECARD_IF_AUX_SERIAL_PORT.end();
-        NOTECARD_IF_AUX_SERIAL_PORT.begin(aux_serial_baudrate);
-        notecard.begin(NOTECARD_IF_AUX_SERIAL_PORT, aux_serial_baudrate);
-        return true;
-
-    case NOTECARD_IF_SERIAL:
-        notecard.begin(NOTECARD_IF_SERIAL_PORT, NOTECARD_IF_SERIAL_BAUDRATE);
-        return true;
-
     case NOTECARD_IF_I2C:
         notecard.begin(NOTECARD_IF_I2C_ADDRESS);
-        return true;
-    }
-}
-
-#if 0 // Notecard.end() is vaporware ;-)
-bool uninitialize_notecard_interface(NotecardInterface iface)
-{
-    // Initialize the hardware I/O channel to the Notecard
-    switch (iface) {
-    default:
-        dbgSerial.println("Unknown Notecard interface given.");
-        return false;
-
-    case NOTECARD_IF_AUX_SERIAL:
-        notecard.end(NOTECARD_IF_AUX_SERIAL_PORT, aux_serial_baudrate);
+        NoteSetActiveInterface(NOTE_C_INTERFACE_I2C);
         return true;
 
     case NOTECARD_IF_SERIAL:
-        notecard.end(NOTECARD_IF_SERIAL_PORT, NOTECARD_IF_SERIAL_BAUDRATE);
-        return true;
+        serial_driver = make_counting_serial(NOTECARD_IF_SERIAL_PORT, NOTECARD_IF_SERIAL_BAUDRATE);
+        break;
 
-    case NOTECARD_IF_I2C:
-        notecard.end(NOTECARD_IF_I2C_ADDRESS);
-        return true;
+    case NOTECARD_IF_AUX_SERIAL:
+        serial_driver = make_counting_serial(NOTECARD_IF_AUX_SERIAL_PORT, aux_serial_baudrate);
+        break;
+
+    default:
+        dbgSerial.println("Unknown Notecard interface given.");
+        return false;
     }
+
+    notecard.begin(serial_driver);
+    NoteSetActiveInterface(NOTE_C_INTERFACE_SERIAL);
+    return true;
 }
-#endif
+
+int note_c_interface(NotecardInterface iface)
+{
+    return (iface == NOTECARD_IF_I2C) ? NOTE_C_INTERFACE_I2C : NOTE_C_INTERFACE_SERIAL;
+}
+
+const char* notecard_interface_description(NotecardInterface iface)
+{
+    static char description[80];
+    switch (iface) {
+    case NOTECARD_IF_I2C:
+        snprintf(description, sizeof(description), "I2C, address 0x%02X", (unsigned)NOTECARD_IF_I2C_ADDRESS);
+        break;
+    case NOTECARD_IF_SERIAL:
+        snprintf(description, sizeof(description), "main UART, port " XSTR(NOTECARD_IF_SERIAL_PORT) " at %u baud", (unsigned)NOTECARD_IF_SERIAL_BAUDRATE);
+        break;
+    case NOTECARD_IF_AUX_SERIAL:
+        snprintf(description, sizeof(description), "AUX serial, port " XSTR(NOTECARD_IF_AUX_SERIAL_PORT) " at %u baud", (unsigned)aux_serial_baudrate);
+        break;
+    default:
+        snprintf(description, sizeof(description), "unknown interface %d", (int)iface);
+        break;
+    }
+    return description;
+}
+
+uint32_t notecard_serial_bytes_received()
+{
+    return serial_bytes_received;
+}
 
 extern "C" {
     uint32_t _cobsEncode(uint8_t *ptr, uint32_t length, uint8_t eop, uint8_t *dst);
@@ -150,6 +225,6 @@ size_t readDataUntilTimeout(Stream& serial, size_t timeout, uint8_t* buf, size_t
 }
 
 
-UartSerial notecardSerial(A5,A4); // A5 is RX, A4 is TX
+SoftwareSerial notecardSerial(A5,A4); // A5 is RX, A4 is TX
 
 

@@ -286,6 +286,11 @@ public:
     static const size_t MAX_SERIAL_CHUNK_SIZE = MAX_CHUNK_SIZE;
     static const size_t MAX_AUX_SERIAL_CHUNK_SIZE = MAX_CHUNK_SIZE;
 
+    // The card.binary.get size that validation uses when the test gives no
+    // sizes. validateBinaryReceived() allocates an encoded buffer of this
+    // size, so it must fit the host MCU heap: the Cygnet has 64 KB of SRAM.
+    static const int32_t DEFAULT_VALIDATE_CHUNK_SIZE = 32*1024;
+
     size_t maxChunkSize(NotecardInterface iface)
     {
         size_t chunkSize = 0;
@@ -404,7 +409,7 @@ public:
 
         /**
          * @brief The chunk sizes to use for retrieving the binary via card.binary.get.
-         * Default is to use maxCardBinary.
+         * Default is DEFAULT_VALIDATE_CHUNK_SIZE.
          */
         const int32_t* validateChunkSizes;
         size_t validateChunkSizesCount;
@@ -437,8 +442,8 @@ public:
      * @param validate When true `card.binary.get` is used to validate the buffer contents. Note: This has the
      *  side-effect of clearing the buffer.
      * @param validateChunkSizes The chunk sizes to use when validating the binary buffer using `card.binary.get`.
-     * @param validateChunkSizesCount The number of chunk sizes in the validateChunkSizes array. When 0, the entire buffer is validated
-     * with one call to `card.binary.get`.
+     * @param validateChunkSizesCount The number of chunk sizes in the validateChunkSizes array. When 0, the buffer is validated
+     * with calls to `card.binary.get` of DEFAULT_VALIDATE_CHUNK_SIZE bytes.
      * @param transfer_cb Callback function that is invoked after every successful complete transfer to the Notecard.
      * @return true
      * @return false
@@ -562,7 +567,7 @@ outer:
             }
 
             if (validate) {
-                int32_t defaultSizes[1] = { 0 };
+                int32_t defaultSizes[1] = { DEFAULT_VALIDATE_CHUNK_SIZE };
                 if (!validateChunkSizesCount || !validateChunkSizes) {
                     validateChunkSizesCount = 1;
                     validateChunkSizes = defaultSizes;
@@ -645,7 +650,8 @@ outer:
      * @param tx    Current transfer details.
      * @param buffer Scratch buffer for running the validation.
      * @param bufferLength Length of the scratch buffer.
-     * @param validateChunkSize
+     * @param validateChunkSize The length of each `card.binary.get` request. The
+     *  receive buffer is allocated from the heap at the encoded size of this length.
      * @return true
      * @return false
      */
@@ -682,7 +688,9 @@ outer:
                 } else {
                     dbgSerial.print("card.binary.get Receive buffer size requested: ");
                     dbgSerial.println(rxBufferSize, DEC);
-                    dbgSerial.print("Validating received data, length ");
+                    dbgSerial.print("Validating received data, offset ");
+                    dbgSerial.print(offset, DEC);
+                    dbgSerial.print(", length ");
                     dbgSerial.print(chunkLength, DEC);
                     dbgSerial.print("(0x");
                     dbgSerial.print(chunkLength, HEX);
@@ -691,18 +699,18 @@ outer:
                     // read and validate the image against the buffer in chunks.
                     BinaryGenerator& image = tx.currentTransferImage;   // alias
                     while (chunkBytesRead < chunkLength) {
-                        size_t thisChunk = std::min(bufferLength, chunkLength);
+                        size_t thisChunk = std::min(bufferLength, chunkLength - chunkBytesRead);
                         size_t chunkRead = image.read(buffer, thisChunk);
                         assert(chunkRead == thisChunk);
 
                         for (size_t i=0; i<chunkRead; i++) {
                             const uint8_t* src = rxBuffer+chunkBytesRead;
                             if (src[i]!=buffer[i]) {
-                                size_t offset = chunkBytesRead + i;
+                                size_t badOffset = offset + chunkBytesRead + i;
                                 dbgSerial.print("Received buffer differs from image at offset ");
-                                dbgSerial.print(offset, DEC);
+                                dbgSerial.print(badOffset, DEC);
                                 dbgSerial.print("(0x");
-                                dbgSerial.print(offset, HEX);
+                                dbgSerial.print(badOffset, HEX);
                                 dbgSerial.print("): ");
                                 dbgSerial.print(buffer[i], DEC);
                                 dbgSerial.print(" != ");
@@ -713,6 +721,7 @@ outer:
                         chunkBytesRead += chunkRead;
                     }
                     totalBytesRead += chunkBytesRead;
+                    offset += chunkBytesRead;
                     ok = true;
                 }
             }
