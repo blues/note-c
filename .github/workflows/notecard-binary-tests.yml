@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       firmware_s3_uri:
-        description: 'S3 URI for Notecard firmware to sideload before running the tests. Special value "nightly" downloads the latest nightly firmware. If not given, tests will run using whatever firmware is currently installed.'
+        description: 'S3 folder or file URI for Notecard firmware to sideload before running the tests. Special value "nightly" downloads the latest nightly firmware. If not given, tests will run using whatever firmware is currently installed.'
         type: string
         default: ''
   schedule:
@@ -219,67 +219,32 @@ jobs:
           version: notestation-v3.10.1
           token: ${{ secrets.NOTESTATION_RELEASE_DOWNLOAD_TOKEN }}
 
+      # Reserve the Notestation and sideload FIRMWARE_S3_URI, if it is set.
+      # The post step of the action releases the Notestation.
+      - name: Reserve Notestation and flash firmware
+        uses: blues/notestation-actions/reserve_notestation@v1.1.1
+        with:
+          notestation: barcelona-notestation-1
+          notecard-firmware: ${{ env.FIRMWARE_S3_URI }}
+          timeout: 600
+
       - name: Build and upload test firmware and run tests
         run: |
-          # Reserve the Notestation in the background
-          nohup notestation-client reserve --notestation barcelona-notestation-1 &> card_client.log &
-          PID=$!
-
-          timeout=600  # 10 minutes in seconds
-          interval=3   # Check every 3 seconds
-          elapsed=0
-
-          # Wait for reservation.json. From notestation-v3.9.0 the client
-          # makes the reservation directory at the grant, but writes
-          # reservation.json only when the port links exist (up to 10 s
-          # later). `notestation-client flash` finds a reservation only once
-          # that file exists.
-          RESERVATION_DIR="$HOME/.notestation/pid-${PID}_barcelona-notestation-1"
-          while [ ! -f "$RESERVATION_DIR/reservation.json" ]; do
-              sleep $interval
-              elapsed=$((elapsed + interval))
-
-              # Check if the client process is still running
-              if ! kill -0 $PID 2>/dev/null; then
-                  echo "Error: Notestation client process $PID has terminated unexpectedly."
-                  echo "$(cat card_client.log)"
-                  exit 1
-              fi
-
-              if [ $elapsed -ge $timeout ]; then
-                  echo "Timeout reached: $RESERVATION_DIR/reservation.json did not appear."
-                  kill $PID 2>/dev/null
-                  echo "$(cat card_client.log)"
-                  exit 1
-              fi
-          done
-
-          echo "Notestation reserved."
-
-          # If firmware update is requested, flash it using notestation-client flash
-          if [ "${{ env.FIRMWARE_S3_URI }}" == "nightly" ]; then
-            echo "Flashing nightly firmware..."
-            notestation-client flash --notecard-nightly --notestation barcelona-notestation-1
-            echo "Firmware flash complete."
-          fi
-
           # Set these environment variables, which are read in platformio.ini in
           # order to flash the Cygnet with the test firmware.
-          RES_FILE="$RESERVATION_DIR/reservation.json"
+          RES_FILE="$NS_RESERVATION_DIR/reservation.json"
           export MCU_GDB_SERVER_IP="$(jq -r '.hostname' $RES_FILE)"
           export MCU_GDB_SERVER_PORT="$(jq -r '.debug_servers[] | select(.target == "host_mcu") | .gdb_port' $RES_FILE)"
           export GDB_CMD="gdb-multiarch"
-          export TEST_PORT="$RESERVATION_DIR/host_mcu_usb"
+          export TEST_PORT="$NS_RESERVATION_DIR/host_mcu_usb"
 
           if [ -z "$MCU_GDB_SERVER_IP" ] || [ "$MCU_GDB_SERVER_IP" == "null" ]; then
               echo "Error: MCU_GDB_SERVER_IP is empty or not defined."
-              kill $PID 2>/dev/null
               exit 1
           fi
 
           if [ -z "$MCU_GDB_SERVER_PORT" ] || [ "$MCU_GDB_SERVER_PORT" == "null" ]; then
               echo "Error: MCU_GDB_SERVER_PORT is empty or not defined."
-              kill $PID 2>/dev/null
               exit 1
           fi
 
@@ -288,12 +253,12 @@ jobs:
           cd $GITHUB_WORKSPACE/$PIO_PROJECT_DIR
 
           # Enable Notecard USB trace output.
-          printf '{"req":"card.trace","mode":"usb","trace":"req,comm,sync,mem"}\n' > "$RESERVATION_DIR/notecard_usb"
+          printf '{"req":"card.trace","mode":"usb","trace":"req,comm,sync,mem"}\n' > "$NS_RESERVATION_DIR/notecard_usb"
 
           # Stream Notecard USB output to trace.log in the background. The
           # notestation-client already exposes notecard_usb as a raw PTY, so a
           # plain read is enough -- no socat needed.
-          cat "$RESERVATION_DIR/notecard_usb" >> "$GITHUB_WORKSPACE/trace.log" &
+          cat "$NS_RESERVATION_DIR/notecard_usb" >> "$GITHUB_WORKSPACE/trace.log" &
           TRACE_PID=$!
           echo "Notecard trace capture started (PID: $TRACE_PID)."
 
@@ -311,7 +276,6 @@ jobs:
             --junit-output-path test.xml
 
           kill $TRACE_PID 2>/dev/null
-          kill $PID 2>/dev/null
 
       - name: Publish test report
         uses: mikepenz/action-junit-report@v6
