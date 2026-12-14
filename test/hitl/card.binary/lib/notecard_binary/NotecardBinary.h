@@ -335,6 +335,9 @@ public:
             JAddStringToObject(req, "product", PRODUCT_UID);
         }
 
+        // A shared Notestation can keep another user's host, such as nightly Notehub.
+        JAddStringToObject(req, "host", "a.notefile.net");
+
         JAddStringToObject(req, "mode", "continuous");
 
         return notecard.sendRequestWithRetry(req, 5); // 5 seconds
